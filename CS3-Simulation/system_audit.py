@@ -38,9 +38,29 @@ class Audit(unittest.TestCase):
                 '-I'+str(header),'-DCS3_GUARDIAN_BRIDGE_SELFTEST',
                 str(here/'guardian_bridge.c'),'-o',str(binary)],check=True,timeout=60)
             subprocess.run([str(binary)],check=True,timeout=60)
+    def test_linked_guardians(self):
+        import json
+        here = Path(__file__).resolve().parent
+        root = here.parent / 'CS3-GuardianSyst'
+        inventory = json.loads((root / 'Configurations/required_modules.json').read_text())['required_modules']
+        self.assertEqual(len(inventory), 14)
+        self.assertEqual(len(set(inventory)), 14)
+        cc = os.environ.get('CC', 'gcc')
+        self.assertIn(cc, ('gcc', 'clang'))
+        flags = ['-std=c99','-Wall','-Wextra','-Werror','-pedantic','-fsanitize=address,undefined','-fno-sanitize-recover=all','-no-pie','-I'+str(root/'Kernel')]
+        with tempfile.TemporaryDirectory() as tmp:
+            objects = []
+            for i, rel in enumerate(inventory):
+                src = root / rel
+                obj = Path(tmp) / f'{i}.o'
+                subprocess.run([cc,*[f for f in flags if f != '-no-pie'],'-c',str(src),'-o',str(obj)],check=True,timeout=60)
+                objects.append(str(obj))
+            binary = Path(tmp)/'integrated'
+            subprocess.run([cc,*flags,'-DCS3_INTEGRATED_LAB',str(here/'guardian_bridge.c'),*objects,'-o',str(binary)],check=True,timeout=60)
+            subprocess.run([str(binary)],check=True,timeout=60)
     def test_emulator_status(self):
         self.assertFalse(rpcs3_status()['hardware_validation'])
 
 if __name__ == '__main__':
-    print('LAB ONLY; RPCS3 execution and full module integration are not validated.', flush=True)
+    print('LAB ONLY; RPCS3 execution and full operational integration are not validated.', flush=True)
     unittest.main(verbosity=2)
