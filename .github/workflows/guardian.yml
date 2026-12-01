@@ -12,7 +12,6 @@ jobs:
         compiler: [gcc, clang]
     defaults:
       run:
-        working-directory: ${{ runner.temp }}/cs3-lab/CS3-GuardianSyst
         shell: bash
     steps:
       - uses: actions/checkout@v5
@@ -54,6 +53,7 @@ jobs:
           print('PASS: verified packages extracted into temporary workspace')
           PYCODE
       - name: Discover, validate and test Guardian modules
+        working-directory: ${{ runner.temp }}/cs3-lab/CS3-GuardianSyst
         env:
           CC: ${{ matrix.compiler }}
           ASAN_OPTIONS: halt_on_error=1
