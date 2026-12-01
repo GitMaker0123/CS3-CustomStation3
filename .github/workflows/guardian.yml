@@ -1,0 +1,49 @@
+name: CS3 Guardian Lab
+on: [push, pull_request, workflow_dispatch]
+permissions:
+  contents: read
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        compiler: [gcc, clang]
+    defaults:
+      run:
+        working-directory: CS3-GuardianSyst
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Validate pinned V2 policy
+        run: python3 Configurations/policy_validator.py
+      - name: Check source encoding
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          for name in ('Configurations/policy.json', 'Configurations/policy.schema.json', 'Configurations/policy_validator.py', 'Kernel/guardian.h', 'Kernel/guardian.c', 'Tests/test_guardian.c'):
+              raw = Path(name).read_bytes()
+              if not raw or raw.startswith(b'\xef\xbb\xbf') or b'\x00' in raw:
+                  raise SystemExit('Invalid source: ' + name)
+              raw.decode('utf-8', errors='strict')
+          print('PASS: six source files')
+          PY
+      - name: Compile portable Guardian
+        env:
+          CC: ${{ matrix.compiler }}
+        run: |
+          "$CC" -std=c99 -Wall -Wextra -Werror -pedantic \
+            -fsanitize=address,undefined -fno-sanitize-recover=all \
+            -fno-omit-frame-pointer -g -IKernel \
+            Kernel/guardian.c Tests/test_guardian.c \
+            -o "$RUNNER_TEMP/cs3-test"
+      - name: Run independent laboratory tests
+        env:
+          ASAN_OPTIONS: halt_on_error=1
+          UBSAN_OPTIONS: halt_on_error=1
+        run: timeout 120s "$RUNNER_TEMP/cs3-test"
+      - name: Report laboratory restriction
+        run: echo 'Lab only. Firmware installation and flash writes remain blocked.'
