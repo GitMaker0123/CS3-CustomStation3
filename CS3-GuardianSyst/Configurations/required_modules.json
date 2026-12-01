@@ -6,10 +6,14 @@
     "Kernel/DeepSystemGuard/boot_guard.c",
     "Kernel/DeepSystemGuard/deep_system_guard.c",
     "Kernel/DeepSystemGuard/syscall_guard.c",
+    "Kernel/ERP/erp.c",
     "Kernel/FlashGuard/flash_guard.c",
+    "Kernel/GIB/guardian_gib.c",
     "Kernel/KernelGuard/kernel_guard.c",
     "Kernel/MemoryGuard/memory_guard.c",
+    "Kernel/SafeMode/safe_mode.c",
     "Kernel/SelfGuard/self_guard.c",
+    "Kernel/SubKernel/sub_kernel.c",
     "Kernel/guardian.c"
   ]
 }
