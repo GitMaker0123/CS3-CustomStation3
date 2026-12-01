@@ -24,12 +24,12 @@ jobs:
         run: |
           python3 - <<'PY'
           from pathlib import Path
-          for name in ('Configurations/policy.json', 'Configurations/policy.schema.json', 'Configurations/policy_validator.py', 'Kernel/guardian.h', 'Kernel/guardian.c', 'Tests/test_guardian.c', 'Kernel/KernelGuard/kernel_guard.c'):
+          for name in ('Configurations/policy.json', 'Configurations/policy.schema.json', 'Configurations/policy_validator.py', 'Kernel/guardian.h', 'Kernel/guardian.c', 'Tests/test_guardian.c', 'Kernel/KernelGuard/kernel_guard.c', 'Kernel/DeepSystemGuard/deep_system_guard.c'):
               raw = Path(name).read_bytes()
               if not raw or raw.startswith(b'\xef\xbb\xbf') or b'\x00' in raw:
                   raise SystemExit('Invalid source: ' + name)
               raw.decode('utf-8', errors='strict')
-          print('PASS: seven source files')
+          print('PASS: eight source files')
           PY
       - name: Compile portable Guardian
         env:
@@ -67,5 +67,27 @@ jobs:
           ASAN_OPTIONS: halt_on_error=1
           UBSAN_OPTIONS: halt_on_error=1
         run: timeout 120s "$RUNNER_TEMP/cs3-kernelguard-test"
+      - name: Compile DeepSystemGuard without self-tests
+        env:
+          CC: ${{ matrix.compiler }}
+        run: |
+          "$CC" -std=c99 -Wall -Wextra -Werror -pedantic -Wconversion -Wshadow \
+            -c Kernel/DeepSystemGuard/deep_system_guard.c \
+            -o "$RUNNER_TEMP/cs3-dsg.o"
+      - name: Compile CoreOS Guard laboratory self-tests
+        env:
+          CC: ${{ matrix.compiler }}
+        run: |
+          "$CC" -std=c99 -Wall -Wextra -Werror -pedantic -Wconversion -Wshadow \
+            -DCS3_DEEP_SYSTEM_GUARD_SELFTEST \
+            -fsanitize=address,undefined -fno-sanitize-recover=all \
+            -fno-omit-frame-pointer -g -no-pie \
+            Kernel/DeepSystemGuard/deep_system_guard.c \
+            -o "$RUNNER_TEMP/cs3-dsg-test"
+      - name: Run CoreOS Guard laboratory self-tests
+        env:
+          ASAN_OPTIONS: halt_on_error=1
+          UBSAN_OPTIONS: halt_on_error=1
+        run: timeout 120s "$RUNNER_TEMP/cs3-dsg-test"
       - name: Report laboratory restriction
         run: echo 'Lab only. Firmware installation and flash writes remain blocked.'
