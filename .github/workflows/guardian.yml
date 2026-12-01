@@ -44,6 +44,12 @@ jobs:
               'Kernel/KernelGuard/kernel_guard.c',
               'Kernel/DeepSystemGuard/deep_system_guard.c',
               'README.md',
+              'Configurations/required_modules.json',
+              'Kernel/DeepSystemGuard/syscall_guard.c',
+              'Kernel/DeepSystemGuard/boot_guard.c',
+              'Kernel/MemoryGuard/memory_guard.c',
+              'Kernel/FlashGuard/flash_guard.c',
+              'Kernel/SelfGuard/self_guard.c',
           }
           compiler = os.environ['CC']
           if compiler not in ('gcc', 'clang'):
@@ -75,7 +81,7 @@ jobs:
               if path.suffix not in {'.c', '.h', '.json', '.py', '.md', '.txt'}:
                   raise SystemExit('BLOCKED: unsupported file type: ' + rel)
               raw = path.read_bytes()
-              if not raw or raw.startswith(b'\xef\xbb\xbf') or b'\x00' in raw:
+              if not raw.strip() or raw.startswith(b'\xef\xbb\xbf') or b'\x00' in raw:
                   raise SystemExit('BLOCKED: invalid source encoding: ' + rel)
               content = raw.decode('utf-8', errors='strict')
               if path.suffix == '.json':
@@ -89,6 +95,27 @@ jobs:
           missing = required - sources.keys()
           if missing:
               raise SystemExit('BLOCKED: missing required files: ' + ', '.join(sorted(missing)))
+
+          # Promoted modules must remain present, even when discovery finds fewer files.
+          inventory = json.loads(sources['Configurations/required_modules.json'])
+          if (not isinstance(inventory, dict) or set(inventory) != {'version', 'required_modules'}
+                  or type(inventory['version']) is not int or inventory['version'] != 1
+                  or not isinstance(inventory['required_modules'], list)):
+              raise SystemExit('BLOCKED: invalid module inventory')
+          registered = inventory['required_modules']
+          if any(not isinstance(p, str) or not re.fullmatch(
+                  r'Kernel/(?:[A-Za-z0-9_]+/)*[a-z][a-z0-9_]*\.c', p) for p in registered):
+              raise SystemExit('BLOCKED: invalid inventory path')
+          registered_set = set(registered)
+          if len(registered_set) != len(registered):
+              raise SystemExit('BLOCKED: duplicate inventory module')
+          baseline = {p for p in required if p.startswith('Kernel/') and p.endswith('.c')}
+          if not baseline <= registered_set:
+              raise SystemExit('BLOCKED: baseline module missing from inventory')
+          if registered_set - sources.keys():
+              raise SystemExit('BLOCKED: missing registered modules: ' + ', '.join(sorted(registered_set - sources.keys())))
+          if 'NOT SAFE FOR PS3 INSTALLATION' not in sources['README.md']:
+              raise SystemExit('BLOCKED: missing laboratory safety warning')
 
           base = ['-std=c99', '-Wall', '-Wextra', '-Werror', '-pedantic', '-IKernel']
           strict = ['-Wconversion', '-Wshadow']
@@ -126,6 +153,13 @@ jobs:
           if unclaimed:
               raise SystemExit('BLOCKED: unassigned tests: ' + ', '.join(sorted(unclaimed)))
 
+          discovered = {'Kernel/guardian.c'} | {rel for rel, _, _ in modules}
+          if not registered_set <= discovered:
+              raise SystemExit('BLOCKED: registered module not in test plan')
+          candidates = discovered - registered_set
+          for candidate in sorted(candidates):
+              print('CANDIDATE (not yet mandatory): ' + candidate, flush=True)
+
           run([sys.executable, 'Configurations/policy_validator.py'])
           with tempfile.TemporaryDirectory(prefix='cs3-ci-', dir=os.environ.get('RUNNER_TEMP')) as tmp:
               work = Path(tmp)
@@ -145,5 +179,6 @@ jobs:
                       run([compiler, *flags, *sanitize, rel, external, '-o', binary])
                       run([binary])
           print(f'PASS: {len(sources)} files; foundation plus {len(modules)} discovered C modules.')
+          print(f'INVENTORY: {len(registered_set)} mandatory C modules; {len(candidates)} candidates.')
           print('LAB ONLY: firmware installation and flash writes remain blocked.')
           PYCODE
