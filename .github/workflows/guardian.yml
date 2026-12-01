@@ -12,12 +12,47 @@ jobs:
         compiler: [gcc, clang]
     defaults:
       run:
-        working-directory: CS3-GuardianSyst
+        working-directory: ${{ runner.temp }}/cs3-lab/CS3-GuardianSyst
         shell: bash
     steps:
       - uses: actions/checkout@v5
         with:
           persist-credentials: false
+      - name: Verify and unpack phase packages
+        working-directory: ${{ github.workspace }}
+        run: |
+          python3 - <<'PYCODE'
+          from pathlib import Path, PurePosixPath
+          import hashlib, zipfile, stat, os
+          root = Path.cwd()
+          work = Path(os.environ['RUNNER_TEMP']) / 'cs3-lab'
+          work.mkdir(exist_ok=False)
+          expected = {'CS3-Simulation.zip': '83de2f3d866d3b8f85e0517daabc0f4b26979c9a85d804fb7572d6b809520995', 'CS3-GuardianSyst.zip': 'e7afbfe69f014180c9a28cd3d9d0c2522841349264ac1428b4811547484b7496'}
+          for name, digest in expected.items():
+              p = root / name
+              if p.is_symlink() or not p.is_file() or p.stat().st_size > 10_000_000:
+                  raise SystemExit('Invalid package: ' + name)
+              if hashlib.sha256(p.read_bytes()).hexdigest() != digest:
+                  raise SystemExit('Digest mismatch: ' + name)
+              with zipfile.ZipFile(p) as z:
+                  seen = set()
+                  total = 0
+                  for entry in z.infolist():
+                      n = entry.filename
+                      path = PurePosixPath(n)
+                      total += entry.file_size
+                      if (len(seen) >= 1000 or total > 20_000_000 or entry.is_dir()
+                          or n != path.as_posix() or path.is_absolute() or '..' in path.parts
+                          or '\\' in n or ':' in n or path.parts[0] != p.stem
+                          or n.casefold() in seen or stat.S_IFMT(entry.external_attr >> 16) not in (0, stat.S_IFREG)):
+                          raise SystemExit('Unsafe archive entry: ' + n)
+                      seen.add(n.casefold())
+                      target = work.joinpath(*path.parts)
+                      target.parent.mkdir(parents=True, exist_ok=True)
+                      with target.open('xb') as f:
+                          f.write(z.read(entry))
+          print('PASS: verified packages extracted into temporary workspace')
+          PYCODE
       - name: Discover, validate and test Guardian modules
         env:
           CC: ${{ matrix.compiler }}
@@ -183,7 +218,7 @@ jobs:
           print('LAB ONLY: firmware installation and flash writes remain blocked.')
           PYCODE
       - name: Validate PRS and Guardian bridge smoke tests
-        working-directory: CS3-Simulation
+        working-directory: ${{ runner.temp }}/cs3-lab/CS3-Simulation
         env:
           CC: ${{ matrix.compiler }}
           ASAN_OPTIONS: halt_on_error=1
