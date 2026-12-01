@@ -15,7 +15,7 @@ jobs:
         working-directory: CS3-GuardianSyst
         shell: bash
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with:
           persist-credentials: false
       - name: Validate pinned V2 policy
