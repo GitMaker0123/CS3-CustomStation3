@@ -182,3 +182,19 @@ jobs:
           print(f'INVENTORY: {len(registered_set)} mandatory C modules; {len(candidates)} candidates.')
           print('LAB ONLY: firmware installation and flash writes remain blocked.')
           PYCODE
+      - name: Validate PRS and Guardian bridge smoke tests
+        working-directory: CS3-Simulation
+        env:
+          CC: ${{ matrix.compiler }}
+          ASAN_OPTIONS: halt_on_error=1
+          UBSAN_OPTIONS: halt_on_error=1
+          PYTHONDONTWRITEBYTECODE: '1'
+        run: |
+          python3 - <<'PYCODE'
+          from pathlib import Path
+          for name in ('prs_engine.py', 'guardian_bridge.c', 'system_audit.py'):
+              p = Path(name)
+              if p.is_symlink() or not p.is_file() or not p.read_bytes().strip():
+                  raise SystemExit('BLOCKED: invalid simulation file: ' + name)
+          PYCODE
+          python3 system_audit.py
