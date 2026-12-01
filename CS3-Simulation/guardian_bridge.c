@@ -38,3 +38,29 @@ int main(void) {
     return 0;
 }
 #endif
+
+/* Actual foundation evaluator, with explicitly synthetic CVP evidence. */
+#ifdef CS3_INTEGRATED_LAB
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+int main(void) {
+    cs3_audit a = {{{0}}}, b = {{{0}}};
+    cs3_state states[14];
+    unsigned e,s,i;
+    for(e=0;e<CS3_EDGES;++e) for(s=0;s<cs3_required(e);++s)
+        a.result[e][s]=b.result[e][s]=CS3_PASS;
+    for(i=0;i<14u;++i) states[i]=CS3_LAB_PASS;
+    states[0]=cs3_evaluate(&a,&b,CS3_PASS);
+    if(cs3_bridge(states,14,CS3_PASS)!=CS3_LAB_PASS) return 1;
+    for(e=0;e<CS3_EDGES;++e) for(s=0;s<cs3_required(e);++s) {
+        b.result[e][s]=CS3_UNKNOWN;
+        states[0]=cs3_evaluate(&a,&b,CS3_PASS);
+        if(cs3_bridge(states,14,CS3_PASS)==CS3_LAB_PASS) return 2;
+        b.result[e][s]=CS3_PASS;
+    }
+    if(cs3_firmware_write_allowed()) return 3;
+    puts("PASS: foundation-to-bridge synthetic CVP fault propagation (155 slots)");
+    return 0;
+}
+#endif
