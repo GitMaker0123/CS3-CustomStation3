@@ -42,3 +42,22 @@ if __name__ == '__main__':
     print(json.dumps({'model': 'synthetic', 'reference': ref.__dict__,
                       'comparison': compare(ref, replace(ref, firmware=493)),
                       'rpcs3': rpcs3_status()}, indent=2))
+
+# Explicit opt-in: launch an external emulator with a user-supplied legal ELF.
+def run_rpcs3(elf, timeout=60):
+    from pathlib import Path
+    import subprocess
+    path = shutil.which('rpcs3')
+    if not path:
+        return {'executed': False, 'reason': 'RPCS3 unavailable'}
+    target = Path(elf).resolve(strict=True)
+    if not target.is_file() or target.suffix.lower() != '.elf':
+        raise ValueError('Expected a legal local ELF test program')
+    with target.open('rb') as stream:
+        if stream.read(4) != b'\x7fELF':
+            raise ValueError('Invalid ELF signature')
+    try:
+        result = subprocess.run([path, str(target)], timeout=timeout, check=False)
+        return {'executed': True, 'returncode': result.returncode, 'hardware_validation': False}
+    except subprocess.TimeoutExpired:
+        return {'executed': True, 'timeout': True, 'hardware_validation': False}
