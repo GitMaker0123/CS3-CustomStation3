@@ -1,0 +1,120 @@
+name: CS3 PS3 Stress Lab
+on: [workflow_dispatch, push, pull_request]
+permissions:
+  contents: read
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        compiler: [gcc, clang]
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - name: Verify and unpack phase packages
+        working-directory: ${{ github.workspace }}
+        run: |
+          python3 - <<'PYCODE'
+          from pathlib import Path, PurePosixPath
+          import hashlib, zipfile, stat, os
+          root = Path.cwd()
+          work = Path(os.environ['RUNNER_TEMP']) / 'cs3-lab'
+          work.mkdir(exist_ok=False)
+          expected = {'CS3-Simulation.zip': '83de2f3d866d3b8f85e0517daabc0f4b26979c9a85d804fb7572d6b809520995', 'CS3-GuardianSyst.zip': 'e7afbfe69f014180c9a28cd3d9d0c2522841349264ac1428b4811547484b7496'}
+          for name, digest in expected.items():
+              p = root / name
+              if p.is_symlink() or not p.is_file() or p.stat().st_size > 10_000_000:
+                  raise SystemExit('Invalid package: ' + name)
+              if hashlib.sha256(p.read_bytes()).hexdigest() != digest:
+                  raise SystemExit('Digest mismatch: ' + name)
+              with zipfile.ZipFile(p) as z:
+                  seen = set()
+                  total = 0
+                  for entry in z.infolist():
+                      n = entry.filename
+                      path = PurePosixPath(n)
+                      total += entry.file_size
+                      if (len(seen) >= 1000 or total > 20_000_000 or entry.is_dir()
+                          or n != path.as_posix() or path.is_absolute() or '..' in path.parts
+                          or '\\' in n or ':' in n or path.parts[0] != p.stem
+                          or n.casefold() in seen or stat.S_IFMT(entry.external_attr >> 16) not in (0, stat.S_IFREG)):
+                          raise SystemExit('Unsafe archive entry: ' + n)
+                      seen.add(n.casefold())
+                      target = work.joinpath(*path.parts)
+                      target.parent.mkdir(parents=True, exist_ok=True)
+                      with target.open('xb') as f:
+                          f.write(z.read(entry))
+          print('PASS: verified packages extracted into temporary workspace')
+          PYCODE
+      - name: Generate native stress report and offline HTML
+        env:
+          CC: ${{ matrix.compiler }}
+        run: |
+          python3 - <<'PYCODE'
+          import ctypes as c, json, os, subprocess
+          from pathlib import Path
+          root=Path(os.environ['RUNNER_TEMP'])/'cs3-lab'
+          kernel=root/'CS3-GuardianSyst'/'Kernel'
+          inventory=json.loads((kernel.parent/'Configurations/required_modules.json').read_text())['required_modules']
+          assert len(inventory)==len(set(inventory))==14
+          out=root/'stress-output'; out.mkdir()
+          lib=out/'guardian.so'
+          cc=os.environ['CC']
+          subprocess.run([cc,'-std=c99','-Wall','-Wextra','-Werror','-pedantic','-shared','-fPIC','-I'+str(kernel),*[str(kernel.parent/p) for p in inventory],str(root/'CS3-Simulation/guardian_bridge.c'),'-o',str(lib)],check=True,timeout=120)
+          g=c.CDLL(str(lib))
+          class Audit(c.Structure):
+              _fields_=[('result',(c.c_ubyte*50)*7)]
+          g.cs3_required.argtypes=[c.c_uint]; g.cs3_required.restype=c.c_uint
+          g.cs3_evaluate.argtypes=[c.POINTER(Audit),c.POINTER(Audit),c.c_int]; g.cs3_evaluate.restype=c.c_int
+          g.cs3_recovery.argtypes=[c.c_int]*4; g.cs3_recovery.restype=c.c_int
+          g.cs3_bridge.argtypes=[c.POINTER(c.c_int),c.c_size_t,c.c_int]; g.cs3_bridge.restype=c.c_int
+          a,b=Audit(),Audit(); cases=[]
+          counts=[g.cs3_required(e) for e in range(7)]
+          assert counts==[5,5,5,20,20,50,50]
+          for e,n in enumerate(counts):
+              for s in range(n): a.result[e][s]=b.result[e][s]=1
+          def record(group,label,actual,expected):
+              cases.append(dict(group=group,label=label,actual=actual,expected=expected))
+          record('cvp','CVP íntegro',g.cs3_evaluate(c.byref(a),c.byref(b),1),1)
+          for phase,obj in [('antes',a),('depois',b)]:
+              for e,n in enumerate(counts):
+                  for s in range(n):
+                      for fault in (0,2,255):
+                          obj.result[e][s]=fault
+                          record('cvp',f'{phase}: relação {e}, registro {s}, falha {fault}',g.cs3_evaluate(c.byref(a),c.byref(b),1),2)
+                      obj.result[e][s]=1
+          import itertools
+          for common,critical,sk,ind in itertools.product(range(3),repeat=4):
+              expected=0 if common!=1 or critical!=1 else 2 if ind!=1 else 3 if sk==2 else 2 if sk!=1 else 1
+              record('recovery',f'Recuperação {common}/{critical}/{sk}/{ind}',g.cs3_recovery(common,critical,sk,ind),expected)
+          states=(c.c_int*14)(*[1]*14)
+          for i in range(14):
+              for fault in (0,2,3,99):
+                  states[i]=fault
+                  record('bridge',f'Módulo {i+1}: estado {fault}',g.cs3_bridge(states,14,1),0 if fault==99 else fault)
+              states[i]=1
+          assert g.cs3_firmware_write_allowed()==0
+          report=dict(compiler=cc,commit=os.environ.get('GITHUB_SHA','local'),cases=cases)
+          raw=json.dumps(report,ensure_ascii=True).replace('<','\\u003c')
+          (out/'ps3-stress.json').write_text(raw)
+          template=Path('ps3_simulator.html').read_text()
+          assert template.count('__CS3_REPORT__')==1
+          (out/'ps3_simulator.html').write_text(template.replace('__CS3_REPORT__',raw))
+          if any(x['actual']!=x['expected'] for x in cases): raise SystemExit('Stress divergence')
+          print(f'PASS: {len(cases)} native stress cases')
+          PYCODE
+      - name: Upload PS3 simulator
+        uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ps3-stress-${{ matrix.compiler }}
+          path: |
+            ${{ runner.temp }}/cs3-lab/stress-output/ps3_simulator.html
+            ${{ runner.temp }}/cs3-lab/stress-output/ps3-stress.json
+          if-no-files-found: error
